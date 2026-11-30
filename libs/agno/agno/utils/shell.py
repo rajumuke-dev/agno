@@ -1,3 +1,4 @@
+import asyncio
 import os
 import signal
 import subprocess
@@ -36,6 +37,14 @@ def kill_process_group(process: Any) -> None:
     else:
         with suppress(ProcessLookupError):
             process.kill()
+
+
+async def akill_process_group(process: Any) -> None:
+    """Async ``kill_process_group`` that also reaps the process."""
+    kill_process_group(process)
+    # A process that left the group can still hold the pipes, and Process.wait() waits for them.
+    with suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(process.wait(), timeout=1)
 
 
 def run_in_process_group(args: Any, timeout: Optional[float] = None, **kwargs: Any) -> "subprocess.CompletedProcess":

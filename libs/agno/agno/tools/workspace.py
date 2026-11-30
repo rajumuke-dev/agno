@@ -38,7 +38,7 @@ from agno.tools import Toolkit
 from agno.tools._local_file_utils import DEFAULT_EXCLUDE_PATTERNS, EXEMPT_PREFIX, compile_exclude_patterns
 from agno.utils.log import log_debug, log_error, log_info, log_warning
 from agno.utils.path_safety import safe_join_relative_path
-from agno.utils.shell import kill_process_group, run_in_process_group
+from agno.utils.shell import akill_process_group, run_in_process_group
 
 TEXT_EXTENSIONS = {
     # Markup and data
@@ -1143,14 +1143,12 @@ class Workspace(Toolkit):
             try:
                 stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             except asyncio.TimeoutError:
-                kill_process_group(proc)
-                await proc.wait()
+                await akill_process_group(proc)
                 log_warning(f"arun_command timed out after {timeout}s: {args}")
                 return f"Error: command timed out after {timeout} seconds"
             except BaseException:
                 # Cancelled: the command has its own session, so it would not see the terminal's Ctrl-C.
-                kill_process_group(proc)
-                await proc.wait()
+                await akill_process_group(proc)
                 raise
             stdout = stdout_b.decode("utf-8", errors="replace") if stdout_b else ""
             stderr = stderr_b.decode("utf-8", errors="replace") if stderr_b else ""

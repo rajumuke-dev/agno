@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -842,6 +843,29 @@ def test_async_run_command_timeout_kills_processes_the_command_started():
         assert "timed out" in out
         assert time.monotonic() - start < 10
         _assert_process_exits(Path(tmp_dir) / "child.pid")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_async_run_command_timeout_returns_despite_process_in_own_session():
+    """A process that moved to its own session still holds the output pipes; the timeout must still return."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        ws = Workspace(tmp_dir)
+        cmd = (
+            "import subprocess, time\n"
+            "child = subprocess.Popen(['sleep', '30'], start_new_session=True)\n"
+            "open('child.pid', 'w').write(str(child.pid))\n"
+            "time.sleep(30)\n"
+        )
+        start = time.monotonic()
+        try:
+            out = asyncio.run(ws.arun_command([sys.executable, "-c", cmd], timeout=1))
+            assert "timed out" in out
+            assert time.monotonic() - start < 10
+        finally:
+            pid_file = Path(tmp_dir) / "child.pid"
+            if pid_file.exists():
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
