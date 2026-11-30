@@ -10,6 +10,7 @@ from agno.exceptions import PathSecurityError
 from agno.tools import Toolkit
 from agno.utils.log import log_error, log_info, logger
 from agno.utils.path_safety import safe_join_relative_path
+from agno.utils.shell import run_in_process_group
 
 
 @functools.lru_cache(maxsize=None)
@@ -625,10 +626,9 @@ class CodingTools(Toolkit):
                 args = command
                 use_shell = True
 
-            result = subprocess.run(
+            result = run_in_process_group(
                 args,
                 shell=use_shell,
-                capture_output=True,
                 text=True,
                 timeout=effective_timeout,
                 cwd=str(self.base_dir),

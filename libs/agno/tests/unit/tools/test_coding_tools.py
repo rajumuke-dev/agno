@@ -1,10 +1,27 @@
+import os
+import signal
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 
 from agno.tools.coding import CodingTools
+
+
+def _assert_process_exits(pid_file: Path) -> None:
+    """The process whose PID the command wrote must not outlive the tool call."""
+    pid = int(pid_file.read_text())
+    try:
+        for _ in range(50):
+            os.kill(pid, 0)
+            time.sleep(0.1)
+    except ProcessLookupError:
+        return
+    os.kill(pid, signal.SIGKILL)
+    pytest.fail(f"process {pid} started by the command is still running")
+
 
 # --- read_file tests ---
 
@@ -281,6 +298,18 @@ def test_run_shell_timeout():
         result = tools.run_shell("sleep 999", timeout=1)
         assert "Error" in result
         assert "timed out" in result
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_run_shell_timeout_kills_processes_the_command_started():
+    """A timeout must also kill what the command started, not only the shell."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        base_dir = Path(tmp_dir)
+        tools = CodingTools(base_dir=base_dir, restrict_to_base_dir=False)
+
+        result = tools.run_shell("sleep 30 & echo $! > child.pid; wait", timeout=1)
+        assert "timed out" in result
+        _assert_process_exits(base_dir / "child.pid")
 
 
 def test_run_shell_truncation():

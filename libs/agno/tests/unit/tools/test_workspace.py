@@ -1,12 +1,29 @@
 import asyncio
 import json
+import os
+import signal
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 
 from agno.tools.workspace import Workspace
+
+
+def _assert_process_exits(pid_file: Path) -> None:
+    """The process whose PID the command wrote must not outlive the tool call."""
+    pid = int(pid_file.read_text())
+    try:
+        for _ in range(50):
+            os.kill(pid, 0)
+            time.sleep(0.1)
+    except ProcessLookupError:
+        return
+    os.kill(pid, signal.SIGKILL)
+    pytest.fail(f"process {pid} started by the command is still running")
+
 
 # All registered tool names (the descriptive names the LLM sees, after alias translation).
 ALL_METHODS = [
@@ -803,6 +820,46 @@ def test_async_run_command_timeout():
         out = asyncio.run(ws.arun_command(["sleep", "30"], timeout=1))
         assert "timed out" in out
         assert "1 seconds" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_run_command_timeout_kills_processes_the_command_started():
+    """A timeout must also kill what the command started, not only the command."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        ws = Workspace(tmp_dir)
+        out = ws.run_command(["sh", "-c", "sleep 30 & echo $! > child.pid; wait"], timeout=1)
+        assert "timed out" in out
+        _assert_process_exits(Path(tmp_dir) / "child.pid")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_async_run_command_timeout_kills_processes_the_command_started():
+    """The async timeout must return on time even while a started process holds the output pipes."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        ws = Workspace(tmp_dir)
+        start = time.monotonic()
+        out = asyncio.run(ws.arun_command(["sh", "-c", "sleep 30 & echo $! > child.pid; wait"], timeout=1))
+        assert "timed out" in out
+        assert time.monotonic() - start < 10
+        _assert_process_exits(Path(tmp_dir) / "child.pid")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_async_run_command_cancelled_kills_processes_the_command_started():
+    """Cancelling the call must not leave the command or what it started running."""
+
+    async def cancel_after_start(ws: Workspace, pid_file: Path) -> None:
+        task = asyncio.ensure_future(ws.arun_command(["sh", "-c", "sleep 30 & echo $! > child.pid; wait"], timeout=30))
+        while not (pid_file.exists() and pid_file.read_text().strip()):
+            await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        pid_file = Path(tmp_dir) / "child.pid"
+        asyncio.run(cancel_after_start(Workspace(tmp_dir), pid_file))
+        _assert_process_exits(pid_file)
 
 
 # ------------------------------------------------------------------
